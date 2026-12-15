@@ -24,6 +24,9 @@ namespace AllowDeadAnimals
 		/// <remarks> A HashSet to list corpses that were allowed already so we don't do that again. </remarks>
 		HashSet<Corpse> _allowedAlready;
 
+		/// <remarks> In-memory set of corpses previously seen as allowed, so manual first-time forbidding is respected. </remarks>
+		HashSet<Corpse> _seenAllowed;
+
 		AllowDeadAnimalsModSettings _settings = null;
 		TickManager _tickManager = null;
 
@@ -34,6 +37,7 @@ namespace AllowDeadAnimals
 				.GetMod<AllowDeadAnimalsMod>()
 				.GetSettings<AllowDeadAnimalsModSettings>();
 			_allowedAlready = new HashSet<Corpse>();
+			_seenAllowed = new HashSet<Corpse>();
 			_tickManager = Find.TickManager;
 		}
 
@@ -168,17 +172,41 @@ namespace AllowDeadAnimals
 			Func<TCorpse, bool> shouldProcess ,
 			Action<TCorpse> allowAction ,
 			Action<TCorpse> notifyAction ,
-			bool hostileThreatPresent = false ) where TCorpse : class
+			bool hostileThreatPresent = false ,
+			HashSet<TCorpse> seenAllowed = null ,
+			Func<TCorpse, bool> isForbidden = null ,
+			Predicate<TCorpse> shouldPrune = null ) where TCorpse : class
 		{
 			bool allow = settings.allow;
 			bool notify = settings.notify;
 			if( !allow && !notify ) return;// lets not fill _allowedAlready for nothing
 			if( settings.pauseDuringCombat && hostileThreatPresent ) return;
 
+			if( seenAllowed != null && shouldPrune != null )
+				seenAllowed.RemoveWhere(shouldPrune);
+
 			for( int i=0 ; i<items.Count ; i++ )
 			{
 				TCorpse corpse = tryExtract(items[i]);
-				if( corpse != null && shouldProcess(corpse) )
+				if( corpse == null )
+					continue;
+
+				// Track corpses seen as allowed so a single manual forbid is respected immediately
+				if( seenAllowed != null && isForbidden != null )
+				{
+					if( !isForbidden(corpse) )
+					{
+						seenAllowed.Add(corpse);
+						continue;
+					}
+					if( seenAllowed.Remove(corpse) )
+					{
+						allowedAlready.Add(corpse);
+						continue;
+					}
+				}
+
+				if( shouldProcess(corpse) )
 				{
 					allowedAlready.Add(corpse);
 
@@ -267,7 +295,10 @@ namespace AllowDeadAnimals
 				} ,
 				allowAction: corpse => corpse.SetForbidden( false , warnOnFail:false ) ,
 				notifyAction: corpse => Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent ) ,
-				hostileThreatPresent: hostileThreat
+				hostileThreatPresent: hostileThreat ,
+				seenAllowed: _seenAllowed ,
+				isForbidden: corpse => corpse.IsForbidden(playerFaction) ,
+				shouldPrune: c => c == null || c.Destroyed || !c.Spawned
 			);
 		}
 
@@ -277,6 +308,8 @@ namespace AllowDeadAnimals
 			Scribe_Collections.Look( ref _allowedAlready , false , nameof(_allowedAlready) , LookMode.Reference );
 			if( _allowedAlready == null )
 				_allowedAlready = new HashSet<Corpse>();
+			if( _seenAllowed == null )
+				_seenAllowed = new HashSet<Corpse>();
 			base.ExposeData();
 		}
 

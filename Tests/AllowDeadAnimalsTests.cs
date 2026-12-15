@@ -364,6 +364,45 @@ namespace AllowDeadAnimals.Tests
 		}
 
 		[Fact]
+		public void ProcessCorpses_PreviouslyAllowedCorpseManuallyForbidden_IsRespectedOnFirstClick()
+		{
+			var settings = new AllowDeadAnimalsModSettings { allow = true, notify = true, allowHumanlike = true };
+			var allowedAlready = new HashSet<FakeCorpse>();
+			var seenAllowed = new HashSet<FakeCorpse>();
+			var colonistCorpse = new FakeCorpse { Name = "Colonist", Forbidden = false };
+			int allowCalls = 0;
+
+			void RunCycle()
+			{
+				AllowDeadAnimalsMapComponent.ProcessCorpses(
+					new[] { colonistCorpse }, allowedAlready, settings,
+					c => c,
+					c => AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
+						false, c.Forbidden, c.Fogged, allowedAlready.Contains(c), c.Rot, 5000, 0, true, 60f, 10f),
+					c => { c.Forbidden = false; allowCalls++; },
+					_ => { },
+					seenAllowed: seenAllowed,
+					isForbidden: c => c.Forbidden,
+					shouldPrune: c => c == null);
+			}
+
+			// Cycle 1: corpse is currently allowed on map -> recorded in seenAllowed
+			RunCycle();
+			Assert.Contains(colonistCorpse, seenAllowed);
+			Assert.Equal(0, allowCalls);
+
+			// Player manually forbids it ONCE (e.g. saving colonist corpse for Resurrector Mech Serum)
+			colonistCorpse.Forbidden = true;
+
+			// Cycle 2 & 3: respected immediately without re-allowing!
+			RunCycle();
+			RunCycle();
+			Assert.True(colonistCorpse.Forbidden);
+			Assert.Equal(0, allowCalls);
+			Assert.Contains(colonistCorpse, allowedAlready);
+		}
+
+		[Fact]
 		public void AdvanceTick_FiresExactlyEveryThresholdTicksAndResets()
 		{
 			int ticks = 0;
