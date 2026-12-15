@@ -113,6 +113,26 @@ namespace AllowDeadAnimals
 			return IsCategoryEnabled(ClassifyRace(isAnimal, isInsect, isHumanlike, isMechanoid, isAnomalyEntity), settings);
 		}
 
+		internal static bool IsWithinDistanceOfAnyCell ( IntVec3 position , IEnumerable<IntVec3> cells , float maxDistance )
+		{
+			if( maxDistance <= 0f )
+				return true;
+
+			float maxDistSq = maxDistance * maxDistance;
+			bool anyCell = false;
+			foreach( IntVec3 cell in cells )
+			{
+				anyCell = true;
+				int dx = position.x - cell.x;
+				int dz = position.z - cell.z;
+				if( dx * dx + dz * dz <= maxDistSq )
+					return true;
+			}
+
+			// If Home area has no cells yet, don't block auto-allowing
+			return !anyCell;
+		}
+
 		internal static bool ShouldProcessCorpse (
 			bool isDestroyed ,
 			bool isForbidden ,
@@ -125,13 +145,15 @@ namespace AllowDeadAnimals
 			float mass ,
 			float massThreshold ,
 			bool isColonyOwned = false ,
-			bool ignoreColonyOwned = false )
+			bool ignoreColonyOwned = false ,
+			bool isInAllowedZone = true )
 		{
 			return !isDestroyed
 				&& isForbidden
 				&& !isFogged
 				&& !isAlreadyAllowed
 				&& (!ignoreColonyOwned || !isColonyOwned)
+				&& isInAllowedZone
 				&& rotStage == RotStage.Fresh
 				&& ticksGame - timeOfDeath > k_death_age_threshold
 				&& matchesRace
@@ -167,6 +189,32 @@ namespace AllowDeadAnimals
 						notifyAction(corpse);
 				}
 			}
+		}
+
+		bool IsInAllowedZone ( IntVec3 position )
+		{
+			if( _settings.onlyInHomeArea )
+			{
+				Area home = map.areaManager?.Home;
+				if( home != null && !home[position] )
+					return false;
+			}
+
+			if( !string.IsNullOrWhiteSpace(_settings.restrictedAreaName) )
+			{
+				Area named = map.areaManager?.GetLabeled(_settings.restrictedAreaName.Trim());
+				if( named != null && !named[position] )
+					return false;
+			}
+
+			if( _settings.maxDistanceFromHome > 0f )
+			{
+				Area home = map.areaManager?.Home;
+				if( home != null && !IsWithinDistanceOfAnyCell(position, home.ActiveCells, _settings.maxDistanceFromHome) )
+					return false;
+			}
+
+			return true;
 		}
 
 		void AllowFreshAnimalCorpses ()
@@ -213,7 +261,8 @@ namespace AllowDeadAnimals
 						mass: corpse.GetStatValue(StatDefOf.Mass) ,
 						massThreshold: massThreshold ,
 						isColonyOwned: corpse.InnerPawn.Faction == playerFaction ,
-						ignoreColonyOwned: _settings.ignoreColonyOwned
+						ignoreColonyOwned: _settings.ignoreColonyOwned ,
+						isInAllowedZone: IsInAllowedZone(corpse.Position)
 					);
 				} ,
 				allowAction: corpse => corpse.SetForbidden( false , warnOnFail:false ) ,

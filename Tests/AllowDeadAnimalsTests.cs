@@ -338,6 +338,31 @@ namespace AllowDeadAnimals.Tests
 			Assert.Equal(15f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Entity, s));
 		}
 
+		[Theory]
+		[InlineData(10, 10, 5f, true)]   // exact cell
+		[InlineData(13, 14, 5f, true)]   // distance 5 (3-4-5 triangle)
+		[InlineData(14, 14, 5f, false)]  // distance sqrt(32) > 5
+		[InlineData(100, 100, 0f, true)] // 0 = unlimited
+		public void IsWithinDistanceOfAnyCell_RespectsRadius(int x, int z, float maxDist, bool expected)
+		{
+			var homeCells = new[] { new IntVec3(10, 0, 10) };
+			Assert.Equal(expected, AllowDeadAnimalsMapComponent.IsWithinDistanceOfAnyCell(new IntVec3(x, 0, z), homeCells, maxDist));
+		}
+
+		[Fact]
+		public void IsWithinDistanceOfAnyCell_EmptyHomeArea_DoesNotBlock()
+		{
+			Assert.True(AllowDeadAnimalsMapComponent.IsWithinDistanceOfAnyCell(new IntVec3(50, 0, 50), Array.Empty<IntVec3>(), 10f));
+		}
+
+		[Fact]
+		public void ShouldProcessCorpse_OutsideAllowedZone_ReturnsFalse()
+		{
+			Assert.False(AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
+				false, true, false, false, RotStage.Fresh, 5000, 0, true, 50f, 10f,
+				isInAllowedZone: false));
+		}
+
 		[Fact]
 		public void AdvanceTick_FiresExactlyEveryThresholdTicksAndResets()
 		{

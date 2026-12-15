@@ -6,6 +6,7 @@ namespace AllowDeadAnimals
 	{
 		public const float DefaultMassThreshold = 10f;
 		public const float MaxMassThreshold = 10000f;
+		public const float MaxDistanceCells = 1000f;
 
 		public bool allow = true;
 		public bool allowAnimal = true;
@@ -22,6 +23,9 @@ namespace AllowDeadAnimals
 		public float massThresholdHumanlike = 0f;
 		public float massThresholdMechanoid = 0f;
 		public float massThresholdEntity = 0f;
+		public bool onlyInHomeArea = false;
+		public string restrictedAreaName = "";
+		public float maxDistanceFromHome = 0f;
 
 		public void Reset ()
 		{
@@ -40,6 +44,9 @@ namespace AllowDeadAnimals
 			massThresholdHumanlike = 0f;
 			massThresholdMechanoid = 0f;
 			massThresholdEntity = 0f;
+			onlyInHomeArea = false;
+			restrictedAreaName = "";
+			maxDistanceFromHome = 0f;
 		}
 
 		internal static float SanitizeMassThreshold ( float value , float fallback = DefaultMassThreshold )
@@ -48,6 +55,15 @@ namespace AllowDeadAnimals
 				return fallback;
 			if( value > MaxMassThreshold )
 				return MaxMassThreshold;
+			return value;
+		}
+
+		internal static float SanitizeDistance ( float value )
+		{
+			if( float.IsNaN(value) || float.IsInfinity(value) || value < 0f )
+				return 0f;
+			if( value > MaxDistanceCells )
+				return MaxDistanceCells;
 			return value;
 		}
 
@@ -68,6 +84,9 @@ namespace AllowDeadAnimals
 			Scribe_Values.Look(		ref massThresholdHumanlike ,	nameof(massThresholdHumanlike) ,	defaultValue:0f		);
 			Scribe_Values.Look(		ref massThresholdMechanoid ,	nameof(massThresholdMechanoid) ,	defaultValue:0f		);
 			Scribe_Values.Look(		ref massThresholdEntity ,		nameof(massThresholdEntity) ,		defaultValue:0f		);
+			Scribe_Values.Look(		ref onlyInHomeArea ,			nameof(onlyInHomeArea) ,			defaultValue:false	);
+			Scribe_Values.Look(		ref restrictedAreaName ,		nameof(restrictedAreaName) ,		defaultValue:""		);
+			Scribe_Values.Look(		ref maxDistanceFromHome ,		nameof(maxDistanceFromHome) ,		defaultValue:0f		);
 			base.ExposeData();
 
 			mass_threshold = SanitizeMassThreshold(mass_threshold, DefaultMassThreshold);
@@ -75,6 +94,9 @@ namespace AllowDeadAnimals
 			massThresholdHumanlike = SanitizeMassThreshold(massThresholdHumanlike, 0f);
 			massThresholdMechanoid = SanitizeMassThreshold(massThresholdMechanoid, 0f);
 			massThresholdEntity = SanitizeMassThreshold(massThresholdEntity, 0f);
+			maxDistanceFromHome = SanitizeDistance(maxDistanceFromHome);
+			if( restrictedAreaName == null )
+				restrictedAreaName = "";
 		}
 
 	}
