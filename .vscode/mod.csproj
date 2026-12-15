@@ -21,6 +21,7 @@
  	<ItemGroup>
 	 	<!-- Mod -->
 	 	<Compile Include="../Source/*" />
+		<InternalsVisibleTo Include="AllowDeadAnimals.Tests" />
 	</ItemGroup>
 
 	<!-- RimWorld 1.7 (.NET 10 / Waylith) references -->

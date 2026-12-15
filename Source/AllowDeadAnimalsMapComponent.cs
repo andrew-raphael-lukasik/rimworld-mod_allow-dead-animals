@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Verse;
 using RimWorld;
 
@@ -6,7 +7,8 @@ namespace AllowDeadAnimals
 {
 	public class AllowDeadAnimalsMapComponent : MapComponent
 	{
-		const int k_ticks_threshold = 1000;
+		internal const int k_ticks_threshold = 1000;
+		internal const int k_death_age_threshold = k_ticks_threshold * 2;
 		int _ticks = 0;
 
 		/// <remarks> A HashSet to list corpses that were allowed already so we don't do that again. </remarks>
@@ -27,71 +29,136 @@ namespace AllowDeadAnimals
 
 		public override void MapComponentTick ()
 		{
-			if( ++_ticks >= k_ticks_threshold )
-			{
+			if( AdvanceTick(ref _ticks) )
 				AllowFreshAnimalCorpses();
-				_ticks = 0;
-			}
 		}
 
-		bool MatchesRaceFilter ( RaceProperties raceProps )
+		internal static bool AdvanceTick ( ref int ticks )
 		{
-			if( raceProps.IsAnomalyEntity )
-				return _settings.allowEntity;
-			if( raceProps.Insect )
-				return _settings.allowInsect;
-			if( raceProps.IsMechanoid )
-				return _settings.allowMechanoid;
-			if( raceProps.Humanlike )
-				return _settings.allowHumanlike;
-			if( raceProps.Animal )
-				return _settings.allowAnimal;
+			if( ++ticks >= k_ticks_threshold )
+			{
+				ticks = 0;
+				return true;
+			}
 			return false;
+		}
+
+		internal static bool MatchesRaceFilter (
+			bool isAnimal ,
+			bool isInsect ,
+			bool isHumanlike ,
+			bool isMechanoid ,
+			bool isAnomalyEntity ,
+			AllowDeadAnimalsModSettings settings )
+		{
+			if( isAnomalyEntity )
+				return settings.allowEntity;
+			if( isInsect )
+				return settings.allowInsect;
+			if( isMechanoid )
+				return settings.allowMechanoid;
+			if( isHumanlike )
+				return settings.allowHumanlike;
+			if( isAnimal )
+				return settings.allowAnimal;
+			return false;
+		}
+
+		internal static bool ShouldProcessCorpse (
+			bool isDestroyed ,
+			bool isForbidden ,
+			bool isFogged ,
+			bool isAlreadyAllowed ,
+			RotStage rotStage ,
+			int ticksGame ,
+			int timeOfDeath ,
+			bool matchesRace ,
+			float mass ,
+			float massThreshold )
+		{
+			return !isDestroyed
+				&& isForbidden
+				&& !isFogged
+				&& !isAlreadyAllowed
+				&& rotStage == RotStage.Fresh
+				&& ticksGame - timeOfDeath > k_death_age_threshold
+				&& matchesRace
+				&& (massThreshold <= 0f || mass >= massThreshold);
+		}
+
+		internal static void ProcessCorpses<TSource, TCorpse> (
+			IReadOnlyList<TSource> items ,
+			HashSet<TCorpse> allowedAlready ,
+			AllowDeadAnimalsModSettings settings ,
+			Func<TSource, TCorpse> tryExtract ,
+			Func<TCorpse, bool> shouldProcess ,
+			Action<TCorpse> allowAction ,
+			Action<TCorpse> notifyAction ) where TCorpse : class
+		{
+			bool allow = settings.allow;
+			bool notify = settings.notify;
+			if( !allow && !notify ) return;// lets not fill _allowedAlready for nothing
+
+			for( int i=0 ; i<items.Count ; i++ )
+			{
+				TCorpse corpse = tryExtract(items[i]);
+				if( corpse != null && shouldProcess(corpse) )
+				{
+					allowedAlready.Add(corpse);
+
+					if( allow )
+						allowAction(corpse);
+
+					if( notify )
+						notifyAction(corpse);
+				}
+			}
 		}
 
 		void AllowFreshAnimalCorpses ()
 		{
+			if( !_settings.allow && !_settings.notify ) return;
+
 			Faction playerFaction = Faction.OfPlayer;
 			float massThreshold = _settings.mass_threshold;
 			int ticksGame = _tickManager.TicksGame;
-			
-			bool allow = _settings.allow;
-			bool notify = _settings.notify;
-
-			if( !allow && !notify ) return;// lets not fill _allowedAlready for nothing
 
 			var list = map.listerThings.ThingsInGroup( ThingRequestGroup.Corpse );
-			for( int i=0 ; i<list.Count ; i++ )
-			{
-				if(
-						list[i] is Corpse corpse
-					&&	!corpse.Destroyed
-					&&	corpse.IsForbidden(playerFaction)
-					&&	!corpse.Fogged()
-					&&	!_allowedAlready.Contains(corpse)
-
-					// make sure it's fresh one:
-					&&	corpse.GetRotStage()==RotStage.Fresh
-
-					// make sure corpse is not too fresh (so fresh that is still being eaten by it's predator):
-					&&	ticksGame-corpse.timeOfDeath > k_ticks_threshold*2
-
-					&&	corpse.InnerPawn?.RaceProps is RaceProperties raceProps
-					&&	MatchesRaceFilter(raceProps)
-
-					// filter by mass threshold:
-					&&	(massThreshold <= 0f || corpse.GetStatValue(StatDefOf.Mass) >= massThreshold)
-				)
+			ProcessCorpses(
+				items: list ,
+				allowedAlready: _allowedAlready ,
+				settings: _settings ,
+				tryExtract: thing => thing as Corpse ,
+				shouldProcess: corpse =>
 				{
-					_allowedAlready.Add( corpse );
+					if( !(corpse.InnerPawn?.RaceProps is RaceProperties raceProps) )
+						return false;
 
-					if( allow )
-						corpse.SetForbidden( false , warnOnFail:false );
+					bool matchesRace = MatchesRaceFilter(
+						isAnimal: raceProps.Animal ,
+						isInsect: raceProps.Insect ,
+						isHumanlike: raceProps.Humanlike ,
+						isMechanoid: raceProps.IsMechanoid ,
+						isAnomalyEntity: raceProps.IsAnomalyEntity ,
+						settings: _settings
+					);
 
-					if( notify )
-						Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent );
-				}
-			}
+					return ShouldProcessCorpse(
+						isDestroyed: corpse.Destroyed ,
+						isForbidden: corpse.IsForbidden(playerFaction) ,
+						isFogged: corpse.Fogged() ,
+						isAlreadyAllowed: _allowedAlready.Contains(corpse) ,
+						rotStage: corpse.GetRotStage() ,
+						ticksGame: ticksGame ,
+						timeOfDeath: corpse.timeOfDeath ,
+						matchesRace: matchesRace ,
+						mass: corpse.GetStatValue(StatDefOf.Mass) ,
+						massThreshold: massThreshold
+					);
+				} ,
+				allowAction: corpse => corpse.SetForbidden( false , warnOnFail:false ) ,
+				notifyAction: corpse => Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent )
+			);
 		}
 
 		public override void ExposeData ()

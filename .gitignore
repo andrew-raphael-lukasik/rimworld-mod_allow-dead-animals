@@ -1,4 +1,6 @@
 /.vscode/obj
+/Tests/bin
+/Tests/obj
 
 # /*/Assemblies
 # /*/Assemblies/*.pdb
