@@ -80,7 +80,7 @@ namespace AllowDeadAnimals
 					&&	MatchesRaceFilter(raceProps)
 
 					// filter by mass threshold:
-					&&	corpse.GetStatValue(StatDefOf.Mass) > massThreshold
+					&&	(massThreshold <= 0f || corpse.GetStatValue(StatDefOf.Mass) >= massThreshold)
 				)
 				{
 					_allowedAlready.Add( corpse );
