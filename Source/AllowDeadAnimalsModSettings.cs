@@ -14,6 +14,8 @@ namespace AllowDeadAnimals
 		public bool allowMechanoid = false;
 		public bool allowEntity = false;
 		public bool notify = true;
+		public bool pauseDuringCombat = false;
+		public bool ignoreColonyOwned = false;
 		public float mass_threshold = DefaultMassThreshold;
 
 		public void Reset ()
@@ -25,6 +27,8 @@ namespace AllowDeadAnimals
 			allowMechanoid = false;
 			allowEntity = false;
 			notify = true;
+			pauseDuringCombat = false;
+			ignoreColonyOwned = false;
 			mass_threshold = DefaultMassThreshold;
 		}
 
@@ -46,6 +50,8 @@ namespace AllowDeadAnimals
 			Scribe_Values.Look(		ref allowMechanoid ,	nameof(allowMechanoid) ,	defaultValue:false	);
 			Scribe_Values.Look(		ref allowEntity ,		nameof(allowEntity) ,		defaultValue:false	);
 			Scribe_Values.Look(		ref notify ,			nameof(notify) ,			defaultValue:true	);
+			Scribe_Values.Look(		ref pauseDuringCombat ,	nameof(pauseDuringCombat) ,	defaultValue:false	);
+			Scribe_Values.Look(		ref ignoreColonyOwned ,	nameof(ignoreColonyOwned) ,	defaultValue:false	);
 			Scribe_Values.Look(		ref mass_threshold ,	nameof(mass_threshold) ,	defaultValue:DefaultMassThreshold );
 			base.ExposeData();
 

@@ -269,6 +269,49 @@ namespace AllowDeadAnimals.Tests
 		}
 
 		[Fact]
+		public void ProcessCorpses_PauseDuringCombat_SkipsScanWhenHostilesPresent()
+		{
+			var settings = new AllowDeadAnimalsModSettings { allow = true, notify = true, pauseDuringCombat = true };
+			var allowedAlready = new HashSet<FakeCorpse>();
+			var deer = new FakeCorpse { Name = "Deer" };
+			int calls = 0;
+
+			// Hostiles on map -> paused, does not allow and does not mark allowedAlready
+			AllowDeadAnimalsMapComponent.ProcessCorpses(
+				new[] { deer }, allowedAlready, settings,
+				c => c, c => true,
+				c => { c.Forbidden = false; calls++; },
+				c => { },
+				hostileThreatPresent: true);
+
+			Assert.True(deer.Forbidden);
+			Assert.Equal(0, calls);
+			Assert.Empty(allowedAlready);
+
+			// Threat cleared -> now allowed
+			AllowDeadAnimalsMapComponent.ProcessCorpses(
+				new[] { deer }, allowedAlready, settings,
+				c => c, c => true,
+				c => { c.Forbidden = false; calls++; },
+				c => { },
+				hostileThreatPresent: false);
+
+			Assert.False(deer.Forbidden);
+			Assert.Equal(1, calls);
+		}
+
+		[Theory]
+		[InlineData(true, true, false)]  // colony pet ignored when ignoreColonyOwned=true
+		[InlineData(true, false, true)]  // colony pet allowed when ignoreColonyOwned=false
+		[InlineData(false, true, true)]  // wild animal allowed even when ignoreColonyOwned=true
+		public void ShouldProcessCorpse_IgnoreColonyOwned(bool isColonyOwned, bool ignoreColonyOwned, bool expected)
+		{
+			Assert.Equal(expected, AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
+				false, true, false, false, RotStage.Fresh, 5000, 0, true, 50f, 10f,
+				isColonyOwned: isColonyOwned, ignoreColonyOwned: ignoreColonyOwned));
+		}
+
+		[Fact]
 		public void AdvanceTick_FiresExactlyEveryThresholdTicksAndResets()
 		{
 			int ticks = 0;

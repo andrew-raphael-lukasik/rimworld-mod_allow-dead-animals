@@ -28,6 +28,8 @@ namespace AllowDeadAnimals
 			{
 				listing.CheckboxLabeled( "Allow" , ref _settings.allow , "Is auto-allow enabled?" );
 				listing.CheckboxLabeled( "Notify" , ref _settings.notify , "Are notifications enabled?" );
+				listing.CheckboxLabeled( "Pause while enemies are on the map" , ref _settings.pauseDuringCombat , "Temporarily pause auto-allowing while active hostile threats are present on the map." );
+				listing.CheckboxLabeled( "Ignore colony-owned corpses" , ref _settings.ignoreColonyOwned , "Do not auto-allow dead colony pets or colonists." );
 
 				var section = listing.BeginSection(24*5);
 					section.CheckboxLabeled( "Animal" , ref _settings.allowAnimal );

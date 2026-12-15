@@ -74,12 +74,15 @@ namespace AllowDeadAnimals
 			int timeOfDeath ,
 			bool matchesRace ,
 			float mass ,
-			float massThreshold )
+			float massThreshold ,
+			bool isColonyOwned = false ,
+			bool ignoreColonyOwned = false )
 		{
 			return !isDestroyed
 				&& isForbidden
 				&& !isFogged
 				&& !isAlreadyAllowed
+				&& (!ignoreColonyOwned || !isColonyOwned)
 				&& rotStage == RotStage.Fresh
 				&& ticksGame - timeOfDeath > k_death_age_threshold
 				&& matchesRace
@@ -93,11 +96,13 @@ namespace AllowDeadAnimals
 			Func<TSource, TCorpse> tryExtract ,
 			Func<TCorpse, bool> shouldProcess ,
 			Action<TCorpse> allowAction ,
-			Action<TCorpse> notifyAction ) where TCorpse : class
+			Action<TCorpse> notifyAction ,
+			bool hostileThreatPresent = false ) where TCorpse : class
 		{
 			bool allow = settings.allow;
 			bool notify = settings.notify;
 			if( !allow && !notify ) return;// lets not fill _allowedAlready for nothing
+			if( settings.pauseDuringCombat && hostileThreatPresent ) return;
 
 			for( int i=0 ; i<items.Count ; i++ )
 			{
@@ -118,6 +123,9 @@ namespace AllowDeadAnimals
 		void AllowFreshAnimalCorpses ()
 		{
 			if( !_settings.allow && !_settings.notify ) return;
+
+			bool hostileThreat = _settings.pauseDuringCombat && GenHostility.AnyHostileActiveThreatToPlayer(map);
+			if( hostileThreat ) return;
 
 			Faction playerFaction = Faction.OfPlayer;
 			float massThreshold = _settings.mass_threshold;
@@ -153,11 +161,14 @@ namespace AllowDeadAnimals
 						timeOfDeath: corpse.timeOfDeath ,
 						matchesRace: matchesRace ,
 						mass: corpse.GetStatValue(StatDefOf.Mass) ,
-						massThreshold: massThreshold
+						massThreshold: massThreshold ,
+						isColonyOwned: corpse.InnerPawn.Faction == playerFaction ,
+						ignoreColonyOwned: _settings.ignoreColonyOwned
 					);
 				} ,
 				allowAction: corpse => corpse.SetForbidden( false , warnOnFail:false ) ,
-				notifyAction: corpse => Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent )
+				notifyAction: corpse => Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent ) ,
+				hostileThreatPresent: hostileThreat
 			);
 		}
 
