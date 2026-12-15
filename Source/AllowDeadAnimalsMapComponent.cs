@@ -34,6 +34,21 @@ namespace AllowDeadAnimals
 			}
 		}
 
+		bool MatchesRaceFilter ( RaceProperties raceProps )
+		{
+			if( raceProps.IsAnomalyEntity )
+				return _settings.allowEntity;
+			if( raceProps.Insect )
+				return _settings.allowInsect;
+			if( raceProps.IsMechanoid )
+				return _settings.allowMechanoid;
+			if( raceProps.Humanlike )
+				return _settings.allowHumanlike;
+			if( raceProps.Animal )
+				return _settings.allowAnimal;
+			return false;
+		}
+
 		void AllowFreshAnimalCorpses ()
 		{
 			Faction playerFaction = Faction.OfPlayer;
@@ -42,11 +57,6 @@ namespace AllowDeadAnimals
 			
 			bool allow = _settings.allow;
 			bool notify = _settings.notify;
-			bool allowAnimal = _settings.allowAnimal;
-			bool allowInsect = _settings.allowInsect;
-			bool allowHumanlike = _settings.allowHumanlike;
-			bool allowMechanoid = _settings.allowMechanoid;
-			int raceFilter = (allowAnimal?1:0)<<0 | (allowInsect?1:0)<<1 | (allowHumanlike?1:0)<<2 | (allowMechanoid?1:0)<<3;
 
 			if( !allow && !notify ) return;// lets not fill _allowedAlready for nothing
 
@@ -67,11 +77,7 @@ namespace AllowDeadAnimals
 					&&	ticksGame-corpse.timeOfDeath > k_ticks_threshold*2
 
 					&&	corpse.InnerPawn?.RaceProps is RaceProperties raceProps
-
-					// filter by race
-					&&	( ( (raceProps.Animal?1:0)<<0 | (raceProps.Insect?1:0)<<1 | (raceProps.Humanlike?1:0)<<2 | (raceProps.IsMechanoid?1:0)<<3 ) is int raceMask )
-					&&	(raceMask&raceFilter)!=0// is there any matching category
-					&&	( (0b10&raceMask)!=0b10 || (0b10&raceFilter)==0b10 )// makes sure insects are not categorized as animals
+					&&	MatchesRaceFilter(raceProps)
 
 					// filter by mass threshold:
 					&&	corpse.GetStatValue(StatDefOf.Mass) > massThreshold

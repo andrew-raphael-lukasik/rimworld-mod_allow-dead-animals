@@ -23,11 +23,12 @@ namespace AllowDeadAnimals
 				listing.CheckboxLabeled( "Allow" , ref _settings.allow , "Is auto-allow enabled?" );
 				listing.CheckboxLabeled( "Notify" , ref _settings.notify , "Are notifications enabled?" );
 
-				var section = listing.BeginSection(24*4);
+				var section = listing.BeginSection(24*5);
 					section.CheckboxLabeled( "Animal" , ref _settings.allowAnimal );
 					section.CheckboxLabeled( "Insect" , ref _settings.allowInsect );
 					section.CheckboxLabeled( "Humanlike" , ref _settings.allowHumanlike );
 					section.CheckboxLabeled( "Mechanoid" , ref _settings.allowMechanoid );
+					section.CheckboxLabeled( "Entity (Anomaly)" , ref _settings.allowEntity );
 				listing.EndSection( section );
 
 				string mass_threshold_label =_settings.mass_threshold.ToString();
