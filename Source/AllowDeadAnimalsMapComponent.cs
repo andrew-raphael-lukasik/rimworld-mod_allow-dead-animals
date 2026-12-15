@@ -5,6 +5,16 @@ using RimWorld;
 
 namespace AllowDeadAnimals
 {
+	internal enum CorpseCategory
+	{
+		None,
+		Animal,
+		Insect,
+		Humanlike,
+		Mechanoid,
+		Entity
+	}
+
 	public class AllowDeadAnimalsMapComponent : MapComponent
 	{
 		internal const int k_ticks_threshold = 1000;
@@ -43,6 +53,55 @@ namespace AllowDeadAnimals
 			return false;
 		}
 
+		internal static CorpseCategory ClassifyRace (
+			bool isAnimal ,
+			bool isInsect ,
+			bool isHumanlike ,
+			bool isMechanoid ,
+			bool isAnomalyEntity )
+		{
+			if( isAnomalyEntity )
+				return CorpseCategory.Entity;
+			if( isInsect )
+				return CorpseCategory.Insect;
+			if( isMechanoid )
+				return CorpseCategory.Mechanoid;
+			if( isHumanlike )
+				return CorpseCategory.Humanlike;
+			if( isAnimal )
+				return CorpseCategory.Animal;
+			return CorpseCategory.None;
+		}
+
+		internal static bool IsCategoryEnabled ( CorpseCategory category , AllowDeadAnimalsModSettings settings )
+		{
+			switch( category )
+			{
+				case CorpseCategory.Animal:    return settings.allowAnimal;
+				case CorpseCategory.Insect:    return settings.allowInsect;
+				case CorpseCategory.Humanlike: return settings.allowHumanlike;
+				case CorpseCategory.Mechanoid: return settings.allowMechanoid;
+				case CorpseCategory.Entity:    return settings.allowEntity;
+				default:                       return false;
+			}
+		}
+
+		internal static float GetMassThresholdForCategory ( CorpseCategory category , AllowDeadAnimalsModSettings settings )
+		{
+			if( !settings.usePerCategoryMassThreshold )
+				return settings.mass_threshold;
+
+			switch( category )
+			{
+				case CorpseCategory.Animal:    return settings.mass_threshold;
+				case CorpseCategory.Insect:    return settings.massThresholdInsect;
+				case CorpseCategory.Humanlike: return settings.massThresholdHumanlike;
+				case CorpseCategory.Mechanoid: return settings.massThresholdMechanoid;
+				case CorpseCategory.Entity:    return settings.massThresholdEntity;
+				default:                       return settings.mass_threshold;
+			}
+		}
+
 		internal static bool MatchesRaceFilter (
 			bool isAnimal ,
 			bool isInsect ,
@@ -51,17 +110,7 @@ namespace AllowDeadAnimals
 			bool isAnomalyEntity ,
 			AllowDeadAnimalsModSettings settings )
 		{
-			if( isAnomalyEntity )
-				return settings.allowEntity;
-			if( isInsect )
-				return settings.allowInsect;
-			if( isMechanoid )
-				return settings.allowMechanoid;
-			if( isHumanlike )
-				return settings.allowHumanlike;
-			if( isAnimal )
-				return settings.allowAnimal;
-			return false;
+			return IsCategoryEnabled(ClassifyRace(isAnimal, isInsect, isHumanlike, isMechanoid, isAnomalyEntity), settings);
 		}
 
 		internal static bool ShouldProcessCorpse (
@@ -128,7 +177,6 @@ namespace AllowDeadAnimals
 			if( hostileThreat ) return;
 
 			Faction playerFaction = Faction.OfPlayer;
-			float massThreshold = _settings.mass_threshold;
 			int ticksGame = _tickManager.TicksGame;
 
 			var list = map.listerThings.ThingsInGroup( ThingRequestGroup.Corpse );
@@ -142,14 +190,16 @@ namespace AllowDeadAnimals
 					if( !(corpse.InnerPawn?.RaceProps is RaceProperties raceProps) )
 						return false;
 
-					bool matchesRace = MatchesRaceFilter(
+					CorpseCategory category = ClassifyRace(
 						isAnimal: raceProps.Animal ,
 						isInsect: raceProps.Insect ,
 						isHumanlike: raceProps.Humanlike ,
 						isMechanoid: raceProps.IsMechanoid ,
-						isAnomalyEntity: raceProps.IsAnomalyEntity ,
-						settings: _settings
+						isAnomalyEntity: raceProps.IsAnomalyEntity
 					);
+
+					bool matchesRace = IsCategoryEnabled(category, _settings);
+					float massThreshold = GetMassThresholdForCategory(category, _settings);
 
 					return ShouldProcessCorpse(
 						isDestroyed: corpse.Destroyed ,

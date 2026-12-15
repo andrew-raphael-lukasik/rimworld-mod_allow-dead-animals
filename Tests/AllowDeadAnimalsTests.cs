@@ -312,6 +312,33 @@ namespace AllowDeadAnimals.Tests
 		}
 
 		[Fact]
+		public void GetMassThresholdForCategory_GlobalVsPerCategory()
+		{
+			var s = new AllowDeadAnimalsModSettings
+			{
+				mass_threshold = 20f,
+				usePerCategoryMassThreshold = false,
+				massThresholdInsect = 5f,
+				massThresholdHumanlike = 30f,
+				massThresholdMechanoid = 0f,
+				massThresholdEntity = 15f
+			};
+
+			// Global mode: every category uses mass_threshold
+			Assert.Equal(20f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Animal, s));
+			Assert.Equal(20f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Mechanoid, s));
+			Assert.Equal(20f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Insect, s));
+
+			// Per-category mode: e.g. allow all mechs (0 kg) while requiring >= 20 kg for animals
+			s.usePerCategoryMassThreshold = true;
+			Assert.Equal(20f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Animal, s));
+			Assert.Equal(5f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Insect, s));
+			Assert.Equal(30f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Humanlike, s));
+			Assert.Equal(0f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Mechanoid, s));
+			Assert.Equal(15f, AllowDeadAnimalsMapComponent.GetMassThresholdForCategory(CorpseCategory.Entity, s));
+		}
+
+		[Fact]
 		public void AdvanceTick_FiresExactlyEveryThresholdTicksAndResets()
 		{
 			int ticks = 0;
