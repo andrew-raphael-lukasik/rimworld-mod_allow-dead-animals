@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<OutputType>Library</OutputType>
-		<TargetFramework>net472</TargetFramework>
+		<TargetFramework>net10.0</TargetFramework>
 		<PlatformTarget>x64</PlatformTarget>
 
 		<!-- Modify [RootNamespace], [AssemblyName], [OutputPath], [VersionPrefix] -->
 		<RootNamespace>AllowDeadAnimals</RootNamespace>
 		<AssemblyName>AllowDeadAnimals</AssemblyName>
-		<OutputPath>../1.6/Assemblies</OutputPath>
+		<OutputPath>../1.7/Assemblies</OutputPath>
 		<VersionPrefix>1.0.0.0</VersionPrefix>
 
 		<!-- do not generate pdb file -->
@@ -15,6 +15,7 @@
 
 		<DebugSymbols>false</DebugSymbols>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+		<GenerateDependencyFile>false</GenerateDependencyFile>
 	</PropertyGroup>
 
  	<ItemGroup>
@@ -22,17 +23,12 @@
 	 	<Compile Include="../Source/*" />
 	</ItemGroup>
 
-	<!-- Cross-platform RimWorld references -->
-	<!-- Windows: RimWorldWin64_Data/Managed/ -->
-	<!-- Linux: RimWorldLinux_Data/Managed/ -->
-	<ItemGroup Condition="'$(OS)' == 'Windows_NT'">
-		<Reference Include="../../../RimWorldWin64_Data/Managed/*.dll">
+	<!-- RimWorld 1.7 (.NET 10 / Waylith) references -->
+	<ItemGroup>
+		<Reference Include="../../../Assembly-CSharp.dll">
 			<Private>False</Private>
 		</Reference>
-	</ItemGroup>
-
-	<ItemGroup Condition="'$(OS)' != 'Windows_NT'">
-		<Reference Include="../../../RimWorldLinux_Data/Managed/*.dll">
+		<Reference Include="../../../UnityStubs.dll">
 			<Private>False</Private>
 		</Reference>
 	</ItemGroup>
