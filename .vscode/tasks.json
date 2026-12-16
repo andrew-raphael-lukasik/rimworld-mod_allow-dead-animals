@@ -40,6 +40,18 @@
             "args": ["--mod", "${workspaceFolder}"]
         },
         {
+            "label": "Steam Workshop: Upload + post comment (this mod)",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": ["--mod", "${workspaceFolder}", "--post-comment"]
+        },
+        {
+            "label": "Steam Workshop: Upload + open comments in browser (this mod)",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": ["--mod", "${workspaceFolder}", "--open-comments"]
+        },
+        {
             "label": "Steam Workshop: Upload (this mod + custom changenote)",
             "type": "process",
             "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
