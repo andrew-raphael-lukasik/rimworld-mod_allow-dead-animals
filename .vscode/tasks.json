@@ -34,7 +34,13 @@
             "args": ["--mod", "${workspaceFolder}", "--dry-run"]
         },
         {
-            "label": "Steam Workshop: Upload (this mod)",
+            "label": "Steam Workshop: Upload (this mod, uses Steam/ files)",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": ["--mod", "${workspaceFolder}"]
+        },
+        {
+            "label": "Steam Workshop: Upload (this mod + custom changenote)",
             "type": "process",
             "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
             "args": [
@@ -51,9 +57,7 @@
             "args": [
                 "--mod",
                 "${workspaceFolder}",
-                "--update-preview",
-                "--changenote",
-                "${input:changenote}"
+                "--update-preview"
             ]
         },
         {
@@ -67,7 +71,7 @@
         {
             "id": "changenote",
             "type": "promptString",
-            "description": "Steam Workshop changenote (leave blank for empty)",
+            "description": "Custom changenote (leave blank to use Steam/changenote.txt)",
             "default": ""
         }
     ]
