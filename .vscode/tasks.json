@@ -8,7 +8,67 @@
                 "kind": "build",
                 "isDefault": true
             },
-            "command": ".vscode/build.sh",
+            "command": ".vscode/build.sh"
         },
+        {
+            "label": "test (unit + smoke)",
+            "type": "process",
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "command": "dotnet",
+            "args": ["test", "-c", "Release"]
+        },
+        {
+            "label": "test (unit only, fast)",
+            "type": "process",
+            "group": "test",
+            "command": "dotnet",
+            "args": ["test", "-c", "Release", "--filter", "Category!=Smoke"]
+        },
+        {
+            "label": "Steam Workshop: Dry Run (this mod)",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": ["--mod", "${workspaceFolder}", "--dry-run"]
+        },
+        {
+            "label": "Steam Workshop: Upload (this mod)",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": [
+                "--mod",
+                "${workspaceFolder}",
+                "--changenote",
+                "${input:changenote}"
+            ]
+        },
+        {
+            "label": "Steam Workshop: Upload (this mod + preview)",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": [
+                "--mod",
+                "${workspaceFolder}",
+                "--update-preview",
+                "--changenote",
+                "${input:changenote}"
+            ]
+        },
+        {
+            "label": "Steam Workshop: Check Steam connection",
+            "type": "process",
+            "command": "${env:HOME}/rimworld-workshop-uploader/upload.sh",
+            "args": ["--check-steam"]
+        }
+    ],
+    "inputs": [
+        {
+            "id": "changenote",
+            "type": "promptString",
+            "description": "Steam Workshop changenote (leave blank for empty)",
+            "default": ""
+        }
     ]
 }
