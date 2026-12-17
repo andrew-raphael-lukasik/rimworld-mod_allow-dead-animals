@@ -1,11 +1,4 @@
 changelog:
-- 1.7 support
-- fixes: moved scanning back to main thread (should fix weird wrong names in notifications like "Corrupted obelisk" and Multiplayer desyncs)
-- fixes: mass threshold field getting stuck at "1E+07" (stuck values will reset automatically now), added "(kg)" unit, 0 allows any weight, plus "Reset to defaults" button
-- fixes: fogged corpses are ignored now
-- added "Entity (Anomaly)" category
-- added option to set separate mass threshold per category
-- added "Pause while enemies are on the map" option
-- added "Ignore colony-owned corpses" option (no more accidentally butchering dead pets!)
-- added zone/range options: Home area only, max distance from Home area (cells), or specific Allowed Area name
-- forbidding already-allowed corpses once should keep them forbidden now
+- performance: switched from periodic map scans to native RimWorld Map.events (O(1) on corpse spawn/despawn/unfog, ~0 ms in idle ticks)
+- performance: mass stat and zone/distance checks now run lazily only after cheap filters pass
+- manual forbidding now persists cleanly across save/load on the first click without Harmony
