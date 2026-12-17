@@ -168,61 +168,74 @@ namespace AllowDeadAnimals.Tests
 		}
 
 		[Fact]
-		public void ProcessCorpses_PermanentForbidWorkflow_AllowsOnceAndNeverAgain()
+		public void ProcessPendingQueue_AllowsOnceAtReadyTickAndRespectsSubsequentManualForbid()
 		{
 			var settings = new AllowDeadAnimalsModSettings { allow = true, notify = true, mass_threshold = 10f };
+			var pending = new List<PendingEntry<FakeCorpse>>();
+			var pendingSet = new HashSet<FakeCorpse>();
 			var allowedAlready = new HashSet<FakeCorpse>();
 			var deer = new FakeCorpse { Name = "Deer", DeathTick = 0 };
-			var list = new List<object> { deer, "not-a-corpse" };
 
-			int allowCalls = 0;
-			int notifyCalls = 0;
+			pending.Add(new PendingEntry<FakeCorpse>(deer, readyTick: 2001));
+			pendingSet.Add(deer);
+
+			int allowCalls = 0, notifyCalls = 0;
 			int callerThread = Environment.CurrentManagedThreadId;
 			int actionThread = -1;
 
-			void RunCycle(int ticksGame)
-			{
-				AllowDeadAnimalsMapComponent.ProcessCorpses(
-					items: list,
-					allowedAlready: allowedAlready,
-					settings: settings,
-					tryExtract: o => o as FakeCorpse,
-					shouldProcess: c => AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
-						false, c.Forbidden, c.Fogged, allowedAlready.Contains(c), c.Rot, ticksGame, c.DeathTick, c.MatchesRace, c.Mass, settings.mass_threshold),
-					allowAction: c => { actionThread = Environment.CurrentManagedThreadId; c.Forbidden = false; allowCalls++; },
-					notifyAction: c => { notifyCalls++; }
-				);
-			}
+			// Before readyTick: nothing processed, nextReadyTick == 2001
+			int next = AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, ticksGame: 1500, settings,
+				c => AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
+					false, c.Forbidden, c.Fogged, allowedAlready.Contains(c), c.Rot, 1500, c.DeathTick, c.MatchesRace, c.Mass, settings.mass_threshold),
+				c => { actionThread = Environment.CurrentManagedThreadId; c.Forbidden = false; allowCalls++; },
+				c => { notifyCalls++; });
 
-			// Cycle 1: corpse is fresh and >2000 ticks old -> allowed and notified synchronously on same thread
-			RunCycle(3000);
+			Assert.Equal(2001, next);
+			Assert.True(deer.Forbidden);
+			Assert.Equal(0, allowCalls);
+			Assert.Single(pending);
+
+			// At readyTick: processed synchronously on main thread and removed from pending!
+			next = AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, ticksGame: 2001, settings,
+				c => AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
+					false, c.Forbidden, c.Fogged, allowedAlready.Contains(c), c.Rot, 2001, c.DeathTick, c.MatchesRace, c.Mass, settings.mass_threshold),
+				c => { actionThread = Environment.CurrentManagedThreadId; c.Forbidden = false; allowCalls++; },
+				c => { notifyCalls++; });
+
+			Assert.Equal(int.MaxValue, next);
 			Assert.False(deer.Forbidden);
 			Assert.Equal(1, allowCalls);
 			Assert.Equal(1, notifyCalls);
 			Assert.Equal(callerThread, actionThread);
+			Assert.Empty(pending);
+			Assert.Empty(pendingSet);
 			Assert.Contains(deer, allowedAlready);
 
-			// Player manually forbids the corpse (e.g. near insect hive)
+			// Player manually forbids corpse -> since ThingSpawned does NOT fire, pending stays empty and corpse stays forbidden!
 			deer.Forbidden = true;
-
-			// Cycle 2: corpse stays permanently forbidden and is NOT re-notified
-			RunCycle(4000);
+			next = AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, ticksGame: 3000, settings,
+				c => true, c => { c.Forbidden = false; allowCalls++; }, _ => notifyCalls++);
 			Assert.True(deer.Forbidden);
 			Assert.Equal(1, allowCalls);
-			Assert.Equal(1, notifyCalls);
+			Assert.Equal(int.MaxValue, next);
 		}
 
 		[Fact]
-		public void ProcessCorpses_NotifyOnlyMode_DoesNotUnforbid()
+		public void ProcessPendingQueue_NotifyOnlyMode_DoesNotUnforbid()
 		{
 			var settings = new AllowDeadAnimalsModSettings { allow = false, notify = true };
-			var allowedAlready = new HashSet<FakeCorpse>();
 			var deer = new FakeCorpse { Name = "Deer" };
+			var pending = new List<PendingEntry<FakeCorpse>> { new PendingEntry<FakeCorpse>(deer, 100) };
+			var pendingSet = new HashSet<FakeCorpse> { deer };
+			var allowedAlready = new HashSet<FakeCorpse>();
 			int allowCalls = 0, notifyCalls = 0;
 
-			AllowDeadAnimalsMapComponent.ProcessCorpses(
-				new[] { deer }, allowedAlready, settings,
-				c => c, c => true,
+			AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, 100, settings,
+				c => true,
 				c => { c.Forbidden = false; allowCalls++; },
 				c => { notifyCalls++; });
 
@@ -233,16 +246,18 @@ namespace AllowDeadAnimals.Tests
 		}
 
 		[Fact]
-		public void ProcessCorpses_AllowOnlyMode_DoesNotNotify()
+		public void ProcessPendingQueue_AllowOnlyMode_DoesNotNotify()
 		{
 			var settings = new AllowDeadAnimalsModSettings { allow = true, notify = false };
-			var allowedAlready = new HashSet<FakeCorpse>();
 			var deer = new FakeCorpse { Name = "Deer" };
+			var pending = new List<PendingEntry<FakeCorpse>> { new PendingEntry<FakeCorpse>(deer, 100) };
+			var pendingSet = new HashSet<FakeCorpse> { deer };
+			var allowedAlready = new HashSet<FakeCorpse>();
 			int allowCalls = 0, notifyCalls = 0;
 
-			AllowDeadAnimalsMapComponent.ProcessCorpses(
-				new[] { deer }, allowedAlready, settings,
-				c => c, c => true,
+			AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, 100, settings,
+				c => true,
 				c => { c.Forbidden = false; allowCalls++; },
 				c => { notifyCalls++; });
 
@@ -252,52 +267,55 @@ namespace AllowDeadAnimals.Tests
 		}
 
 		[Fact]
-		public void ProcessCorpses_BothDisabled_DoesNotPopulateAllowedAlready()
+		public void ProcessPendingQueue_BothDisabled_DefersWithoutDroppingOrPopulatingAllowedAlready()
 		{
 			var settings = new AllowDeadAnimalsModSettings { allow = false, notify = false };
-			var allowedAlready = new HashSet<FakeCorpse>();
 			var deer = new FakeCorpse { Name = "Deer" };
+			var pending = new List<PendingEntry<FakeCorpse>> { new PendingEntry<FakeCorpse>(deer, 100) };
+			var pendingSet = new HashSet<FakeCorpse> { deer };
+			var allowedAlready = new HashSet<FakeCorpse>();
 
-			AllowDeadAnimalsMapComponent.ProcessCorpses(
-				new[] { deer }, allowedAlready, settings,
-				c => c, c => true,
-				c => c.Forbidden = false,
-				c => { });
+			int next = AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, 100, settings,
+				c => true, c => c.Forbidden = false, _ => { });
 
+			Assert.Equal(100 + AllowDeadAnimalsMapComponent.k_combat_recheck_ticks, next);
 			Assert.True(deer.Forbidden);
+			Assert.Single(pending);
 			Assert.Empty(allowedAlready);
 		}
 
 		[Fact]
-		public void ProcessCorpses_PauseDuringCombat_SkipsScanWhenHostilesPresent()
+		public void ProcessPendingQueue_PauseDuringCombat_DefersUntilHostilesCleared()
 		{
 			var settings = new AllowDeadAnimalsModSettings { allow = true, notify = true, pauseDuringCombat = true };
-			var allowedAlready = new HashSet<FakeCorpse>();
 			var deer = new FakeCorpse { Name = "Deer" };
+			var pending = new List<PendingEntry<FakeCorpse>> { new PendingEntry<FakeCorpse>(deer, 100) };
+			var pendingSet = new HashSet<FakeCorpse> { deer };
+			var allowedAlready = new HashSet<FakeCorpse>();
 			int calls = 0;
 
-			// Hostiles on map -> paused, does not allow and does not mark allowedAlready
-			AllowDeadAnimalsMapComponent.ProcessCorpses(
-				new[] { deer }, allowedAlready, settings,
-				c => c, c => true,
-				c => { c.Forbidden = false; calls++; },
-				c => { },
+			// Hostiles present -> deferred by k_combat_recheck_ticks, corpse stays in pending!
+			int next = AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, 100, settings,
+				c => true, c => { c.Forbidden = false; calls++; }, _ => { },
 				hostileThreatPresent: true);
 
+			Assert.Equal(100 + AllowDeadAnimalsMapComponent.k_combat_recheck_ticks, next);
 			Assert.True(deer.Forbidden);
 			Assert.Equal(0, calls);
-			Assert.Empty(allowedAlready);
+			Assert.Single(pending);
 
-			// Threat cleared -> now allowed
-			AllowDeadAnimalsMapComponent.ProcessCorpses(
-				new[] { deer }, allowedAlready, settings,
-				c => c, c => true,
-				c => { c.Forbidden = false; calls++; },
-				c => { },
+			// Threat cleared -> now allowed immediately!
+			next = AllowDeadAnimalsMapComponent.ProcessPendingQueue(
+				pending, pendingSet, allowedAlready, next, settings,
+				c => true, c => { c.Forbidden = false; calls++; }, _ => { },
 				hostileThreatPresent: false);
 
+			Assert.Equal(int.MaxValue, next);
 			Assert.False(deer.Forbidden);
 			Assert.Equal(1, calls);
+			Assert.Empty(pending);
 		}
 
 		[Theory]
@@ -361,60 +379,6 @@ namespace AllowDeadAnimals.Tests
 			Assert.False(AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
 				false, true, false, false, RotStage.Fresh, 5000, 0, true, 50f, 10f,
 				isInAllowedZone: false));
-		}
-
-		[Fact]
-		public void ProcessCorpses_PreviouslyAllowedCorpseManuallyForbidden_IsRespectedOnFirstClick()
-		{
-			var settings = new AllowDeadAnimalsModSettings { allow = true, notify = true, allowHumanlike = true };
-			var allowedAlready = new HashSet<FakeCorpse>();
-			var seenAllowed = new HashSet<FakeCorpse>();
-			var colonistCorpse = new FakeCorpse { Name = "Colonist", Forbidden = false };
-			int allowCalls = 0;
-
-			void RunCycle()
-			{
-				AllowDeadAnimalsMapComponent.ProcessCorpses(
-					new[] { colonistCorpse }, allowedAlready, settings,
-					c => c,
-					c => AllowDeadAnimalsMapComponent.ShouldProcessCorpse(
-						false, c.Forbidden, c.Fogged, allowedAlready.Contains(c), c.Rot, 5000, 0, true, 60f, 10f),
-					c => { c.Forbidden = false; allowCalls++; },
-					_ => { },
-					seenAllowed: seenAllowed,
-					isForbidden: c => c.Forbidden,
-					shouldPrune: c => c == null);
-			}
-
-			// Cycle 1: corpse is currently allowed on map -> recorded in seenAllowed
-			RunCycle();
-			Assert.Contains(colonistCorpse, seenAllowed);
-			Assert.Equal(0, allowCalls);
-
-			// Player manually forbids it ONCE (e.g. saving colonist corpse for Resurrector Mech Serum)
-			colonistCorpse.Forbidden = true;
-
-			// Cycle 2 & 3: respected immediately without re-allowing!
-			RunCycle();
-			RunCycle();
-			Assert.True(colonistCorpse.Forbidden);
-			Assert.Equal(0, allowCalls);
-			Assert.Contains(colonistCorpse, allowedAlready);
-		}
-
-		[Fact]
-		public void AdvanceTick_FiresExactlyEveryThresholdTicksAndResets()
-		{
-			int ticks = 0;
-			int triggers = 0;
-			for (int i = 0; i < AllowDeadAnimalsMapComponent.k_ticks_threshold * 3; i++)
-			{
-				if (AllowDeadAnimalsMapComponent.AdvanceTick(ref ticks))
-					triggers++;
-			}
-
-			Assert.Equal(3, triggers);
-			Assert.Equal(0, ticks);
 		}
 
 		// ============================================================

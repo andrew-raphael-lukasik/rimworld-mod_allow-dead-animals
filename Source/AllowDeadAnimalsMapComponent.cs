@@ -15,17 +15,34 @@ namespace AllowDeadAnimals
 		Entity
 	}
 
+	internal struct PendingEntry<T> where T : class
+	{
+		public T Item;
+		public int ReadyTick;
+
+		public PendingEntry ( T item , int readyTick )
+		{
+			Item = item;
+			ReadyTick = readyTick;
+		}
+	}
+
 	public class AllowDeadAnimalsMapComponent : MapComponent
 	{
 		internal const int k_ticks_threshold = 1000;
 		internal const int k_death_age_threshold = k_ticks_threshold * 2;
-		int _ticks = 0;
+		internal const int k_combat_recheck_ticks = 250;
 
-		/// <remarks> A HashSet to list corpses that were allowed already so we don't do that again. </remarks>
+		/// <remarks> Corpses that were already processed so they won't be re-allowed on reload. </remarks>
 		HashSet<Corpse> _allowedAlready;
 
-		/// <remarks> In-memory set of corpses previously seen as allowed, so manual first-time forbidding is respected. </remarks>
-		HashSet<Corpse> _seenAllowed;
+		/// <remarks> Event-driven pending queue: only newly spawned/unfogged corpses wait here. </remarks>
+		readonly List<PendingEntry<Corpse>> _pending = new List<PendingEntry<Corpse>>();
+		readonly HashSet<Corpse> _pendingSet = new HashSet<Corpse>();
+		List<Corpse> _pendingScribe;
+		int _nextReadyTick = int.MaxValue;
+		bool _initializedOnMap = false;
+		bool _subscribed = false;
 
 		AllowDeadAnimalsModSettings _settings = null;
 		TickManager _tickManager = null;
@@ -37,24 +54,250 @@ namespace AllowDeadAnimals
 				.GetMod<AllowDeadAnimalsMod>()
 				.GetSettings<AllowDeadAnimalsModSettings>();
 			_allowedAlready = new HashSet<Corpse>();
-			_seenAllowed = new HashSet<Corpse>();
 			_tickManager = Find.TickManager;
+		}
+
+		public override void FinalizeInit ()
+		{
+			base.FinalizeInit();
+
+			if( !_subscribed && map?.events != null )
+			{
+				map.events.ThingSpawned += OnThingSpawned;
+				map.events.ThingDespawned += OnThingDespawned;
+				map.events.CellFogChanged += OnCellFogChanged;
+				_subscribed = true;
+			}
+
+			int ticksGame = _tickManager?.TicksGame ?? 0;
+
+			// Restore any pending corpses saved across reload
+			if( _pendingScribe != null )
+			{
+				for( int i=0 ; i<_pendingScribe.Count ; i++ )
+				{
+					Corpse c = _pendingScribe[i];
+					if( c != null && !c.Destroyed && c.Spawned )
+						EnqueuePending(c, Math.Max(ticksGame, c.timeOfDeath + k_death_age_threshold + 1));
+				}
+				_pendingScribe = null;
+			}
+
+			// One-time scan when the mod is first introduced to a map (new game or added mid-save)
+			if( !_initializedOnMap )
+			{
+				_initializedOnMap = true;
+				var existing = map?.listerThings?.ThingsInGroup( ThingRequestGroup.Corpse );
+				if( existing != null )
+				{
+					Faction playerFaction = Faction.OfPlayer;
+					for( int i=0 ; i<existing.Count ; i++ )
+					{
+						if( existing[i] is Corpse corpse
+							&& !corpse.Destroyed
+							&& corpse.IsForbidden(playerFaction)
+							&& !corpse.Fogged()
+							&& !_allowedAlready.Contains(corpse) )
+						{
+							EnqueuePending(corpse, Math.Max(ticksGame, corpse.timeOfDeath + k_death_age_threshold + 1));
+						}
+					}
+				}
+			}
+		}
+
+		public override void MapRemoved ()
+		{
+			if( _subscribed && map?.events != null )
+			{
+				map.events.ThingSpawned -= OnThingSpawned;
+				map.events.ThingDespawned -= OnThingDespawned;
+				map.events.CellFogChanged -= OnCellFogChanged;
+				_subscribed = false;
+			}
+			_pending.Clear();
+			_pendingSet.Clear();
+			_nextReadyTick = int.MaxValue;
+			base.MapRemoved();
+		}
+
+		void OnThingSpawned ( Thing thing )
+		{
+			if( thing is Corpse corpse && !corpse.Destroyed )
+			{
+				int ticksGame = _tickManager?.TicksGame ?? 0;
+				int readyTick = Math.Max(ticksGame + 1, corpse.timeOfDeath + k_death_age_threshold + 1);
+				EnqueuePending(corpse, readyTick);
+			}
+		}
+
+		void OnThingDespawned ( Thing thing )
+		{
+			if( thing is Corpse corpse )
+			{
+				_allowedAlready.Remove(corpse);
+				if( _pendingSet.Remove(corpse) )
+				{
+					for( int i=_pending.Count-1 ; i>=0 ; i-- )
+					{
+						if( ReferenceEquals(_pending[i].Item, corpse) )
+						{
+							_pending.RemoveAt(i);
+							break;
+						}
+					}
+					if( _pending.Count == 0 )
+						_nextReadyTick = int.MaxValue;
+				}
+			}
+		}
+
+		void OnCellFogChanged ( IntVec3 cell , bool fogged )
+		{
+			if( fogged || map == null )
+				return;
+
+			var things = cell.GetThingList(map);
+			for( int i=0 ; i<things.Count ; i++ )
+			{
+				if( things[i] is Corpse corpse && !corpse.Destroyed )
+					OnThingSpawned(corpse);
+			}
+		}
+
+		void EnqueuePending ( Corpse corpse , int readyTick )
+		{
+			if( _pendingSet.Add(corpse) )
+			{
+				_pending.Add(new PendingEntry<Corpse>(corpse, readyTick));
+				if( readyTick < _nextReadyTick )
+					_nextReadyTick = readyTick;
+			}
 		}
 
 		public override void MapComponentTick ()
 		{
-			if( AdvanceTick(ref _ticks) )
-				AllowFreshAnimalCorpses();
+			// Fast path: 0 iterations when nothing is waiting
+			if( _pending.Count == 0 )
+				return;
+
+			int ticksGame = _tickManager.TicksGame;
+			if( ticksGame < _nextReadyTick )
+				return;
+
+			if( !_settings.allow && !_settings.notify )
+			{
+				_nextReadyTick = ticksGame + k_combat_recheck_ticks;
+				return;
+			}
+
+			if( _settings.pauseDuringCombat && GenHostility.AnyHostileActiveThreatToPlayer(map) )
+			{
+				_nextReadyTick = ticksGame + k_combat_recheck_ticks;
+				return;
+			}
+
+			Faction playerFaction = Faction.OfPlayer;
+			_nextReadyTick = ProcessPendingQueue(
+				pending: _pending ,
+				pendingSet: _pendingSet ,
+				allowedAlready: _allowedAlready ,
+				ticksGame: ticksGame ,
+				settings: _settings ,
+				shouldProcess: corpse => EvaluateCorpseLazy(corpse, playerFaction, ticksGame) ,
+				allowAction: corpse => corpse.SetForbidden( false , warnOnFail:false ) ,
+				notifyAction: corpse => Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent )
+			);
 		}
 
-		internal static bool AdvanceTick ( ref int ticks )
+		bool EvaluateCorpseLazy ( Corpse corpse , Faction playerFaction , int ticksGame )
 		{
-			if( ++ticks >= k_ticks_threshold )
+			// Cheap O(1) checks first
+			if( corpse == null
+				|| corpse.Destroyed
+				|| !corpse.Spawned
+				|| !corpse.IsForbidden(playerFaction)
+				|| corpse.Fogged()
+				|| _allowedAlready.Contains(corpse) )
+				return false;
+
+			if( corpse.GetRotStage() != RotStage.Fresh )
+				return false;
+
+			if( ticksGame - corpse.timeOfDeath <= k_death_age_threshold )
+				return false;
+
+			if( !(corpse.InnerPawn?.RaceProps is RaceProperties raceProps) )
+				return false;
+
+			if( _settings.ignoreColonyOwned && corpse.InnerPawn.Faction == playerFaction )
+				return false;
+
+			CorpseCategory category = ClassifyRace(
+				isAnimal: raceProps.Animal ,
+				isInsect: raceProps.Insect ,
+				isHumanlike: raceProps.Humanlike ,
+				isMechanoid: raceProps.IsMechanoid ,
+				isAnomalyEntity: raceProps.IsAnomalyEntity
+			);
+
+			if( !IsCategoryEnabled(category, _settings) )
+				return false;
+
+			// Expensive checks LAST (StatWorker mass calculation & zone/distance check)
+			float massThreshold = GetMassThresholdForCategory(category, _settings);
+			if( massThreshold > 0f && corpse.GetStatValue(StatDefOf.Mass) < massThreshold )
+				return false;
+
+			if( !IsInAllowedZone(corpse.Position) )
+				return false;
+
+			return true;
+		}
+
+		internal static int ProcessPendingQueue<T> (
+			List<PendingEntry<T>> pending ,
+			HashSet<T> pendingSet ,
+			HashSet<T> allowedAlready ,
+			int ticksGame ,
+			AllowDeadAnimalsModSettings settings ,
+			Func<T, bool> shouldProcess ,
+			Action<T> allowAction ,
+			Action<T> notifyAction ,
+			bool hostileThreatPresent = false ) where T : class
+		{
+			bool allow = settings.allow;
+			bool notify = settings.notify;
+			if( (!allow && !notify) || (settings.pauseDuringCombat && hostileThreatPresent) )
+				return ticksGame + k_combat_recheck_ticks;
+
+			int nextReady = int.MaxValue;
+			for( int i=pending.Count-1 ; i>=0 ; i-- )
 			{
-				ticks = 0;
-				return true;
+				PendingEntry<T> entry = pending[i];
+				if( entry.ReadyTick > ticksGame )
+				{
+					if( entry.ReadyTick < nextReady )
+						nextReady = entry.ReadyTick;
+					continue;
+				}
+
+				pending.RemoveAt(i);
+				pendingSet.Remove(entry.Item);
+
+				if( entry.Item != null && shouldProcess(entry.Item) )
+				{
+					allowedAlready.Add(entry.Item);
+
+					if( allow )
+						allowAction(entry.Item);
+
+					if( notify )
+						notifyAction(entry.Item);
+				}
 			}
-			return false;
+
+			return nextReady;
 		}
 
 		internal static CorpseCategory ClassifyRace (
@@ -133,7 +376,6 @@ namespace AllowDeadAnimals
 					return true;
 			}
 
-			// If Home area has no cells yet, don't block auto-allowing
 			return !anyCell;
 		}
 
@@ -164,61 +406,6 @@ namespace AllowDeadAnimals
 				&& (massThreshold <= 0f || mass >= massThreshold);
 		}
 
-		internal static void ProcessCorpses<TSource, TCorpse> (
-			IReadOnlyList<TSource> items ,
-			HashSet<TCorpse> allowedAlready ,
-			AllowDeadAnimalsModSettings settings ,
-			Func<TSource, TCorpse> tryExtract ,
-			Func<TCorpse, bool> shouldProcess ,
-			Action<TCorpse> allowAction ,
-			Action<TCorpse> notifyAction ,
-			bool hostileThreatPresent = false ,
-			HashSet<TCorpse> seenAllowed = null ,
-			Func<TCorpse, bool> isForbidden = null ,
-			Predicate<TCorpse> shouldPrune = null ) where TCorpse : class
-		{
-			bool allow = settings.allow;
-			bool notify = settings.notify;
-			if( !allow && !notify ) return;// lets not fill _allowedAlready for nothing
-			if( settings.pauseDuringCombat && hostileThreatPresent ) return;
-
-			if( seenAllowed != null && shouldPrune != null )
-				seenAllowed.RemoveWhere(shouldPrune);
-
-			for( int i=0 ; i<items.Count ; i++ )
-			{
-				TCorpse corpse = tryExtract(items[i]);
-				if( corpse == null )
-					continue;
-
-				// Track corpses seen as allowed so a single manual forbid is respected immediately
-				if( seenAllowed != null && isForbidden != null )
-				{
-					if( !isForbidden(corpse) )
-					{
-						seenAllowed.Add(corpse);
-						continue;
-					}
-					if( seenAllowed.Remove(corpse) )
-					{
-						allowedAlready.Add(corpse);
-						continue;
-					}
-				}
-
-				if( shouldProcess(corpse) )
-				{
-					allowedAlready.Add(corpse);
-
-					if( allow )
-						allowAction(corpse);
-
-					if( notify )
-						notifyAction(corpse);
-				}
-			}
-		}
-
 		bool IsInAllowedZone ( IntVec3 position )
 		{
 			if( _settings.onlyInHomeArea )
@@ -245,71 +432,30 @@ namespace AllowDeadAnimals
 			return true;
 		}
 
-		void AllowFreshAnimalCorpses ()
-		{
-			if( !_settings.allow && !_settings.notify ) return;
-
-			bool hostileThreat = _settings.pauseDuringCombat && GenHostility.AnyHostileActiveThreatToPlayer(map);
-			if( hostileThreat ) return;
-
-			Faction playerFaction = Faction.OfPlayer;
-			int ticksGame = _tickManager.TicksGame;
-
-			var list = map.listerThings.ThingsInGroup( ThingRequestGroup.Corpse );
-			ProcessCorpses(
-				items: list ,
-				allowedAlready: _allowedAlready ,
-				settings: _settings ,
-				tryExtract: thing => thing as Corpse ,
-				shouldProcess: corpse =>
-				{
-					if( !(corpse.InnerPawn?.RaceProps is RaceProperties raceProps) )
-						return false;
-
-					CorpseCategory category = ClassifyRace(
-						isAnimal: raceProps.Animal ,
-						isInsect: raceProps.Insect ,
-						isHumanlike: raceProps.Humanlike ,
-						isMechanoid: raceProps.IsMechanoid ,
-						isAnomalyEntity: raceProps.IsAnomalyEntity
-					);
-
-					bool matchesRace = IsCategoryEnabled(category, _settings);
-					float massThreshold = GetMassThresholdForCategory(category, _settings);
-
-					return ShouldProcessCorpse(
-						isDestroyed: corpse.Destroyed ,
-						isForbidden: corpse.IsForbidden(playerFaction) ,
-						isFogged: corpse.Fogged() ,
-						isAlreadyAllowed: _allowedAlready.Contains(corpse) ,
-						rotStage: corpse.GetRotStage() ,
-						ticksGame: ticksGame ,
-						timeOfDeath: corpse.timeOfDeath ,
-						matchesRace: matchesRace ,
-						mass: corpse.GetStatValue(StatDefOf.Mass) ,
-						massThreshold: massThreshold ,
-						isColonyOwned: corpse.InnerPawn.Faction == playerFaction ,
-						ignoreColonyOwned: _settings.ignoreColonyOwned ,
-						isInAllowedZone: IsInAllowedZone(corpse.Position)
-					);
-				} ,
-				allowAction: corpse => corpse.SetForbidden( false , warnOnFail:false ) ,
-				notifyAction: corpse => Messages.Message( text:"FreshCarrionSpotted".Translate((NamedArgument)corpse.LabelShort) , lookTargets:corpse , def:MessageTypeDefOf.NeutralEvent ) ,
-				hostileThreatPresent: hostileThreat ,
-				seenAllowed: _seenAllowed ,
-				isForbidden: corpse => corpse.IsForbidden(playerFaction) ,
-				shouldPrune: c => c == null || c.Destroyed || !c.Spawned
-			);
-		}
-
 		public override void ExposeData ()
 		{
-			_allowedAlready?.RemoveWhere( c => c == null || c.Destroyed );
+			if( Scribe.mode == LoadSaveMode.Saving )
+			{
+				_allowedAlready?.RemoveWhere( c => c == null || c.Destroyed );
+				_pendingScribe = new List<Corpse>(_pending.Count);
+				for( int i=0 ; i<_pending.Count ; i++ )
+				{
+					Corpse c = _pending[i].Item;
+					if( c != null && !c.Destroyed )
+						_pendingScribe.Add(c);
+				}
+			}
+
+			Scribe_Values.Look( ref _initializedOnMap , nameof(_initializedOnMap) , defaultValue:false );
 			Scribe_Collections.Look( ref _allowedAlready , false , nameof(_allowedAlready) , LookMode.Reference );
+			Scribe_Collections.Look( ref _pendingScribe , nameof(_pendingScribe) , LookMode.Reference );
+
 			if( _allowedAlready == null )
 				_allowedAlready = new HashSet<Corpse>();
-			if( _seenAllowed == null )
-				_seenAllowed = new HashSet<Corpse>();
+
+			if( Scribe.mode == LoadSaveMode.Saving )
+				_pendingScribe = null;
+
 			base.ExposeData();
 		}
 
